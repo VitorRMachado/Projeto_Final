@@ -1,0 +1,728 @@
+/*
+ * Modulo: Main_Projeto
+ * Projeto: Simulador Interativo de Comandos OpenGL
+ * Disciplina: Computacao Grafica
+ * Descricao: Controla o fluxo principal da aplicacao, a renderizacao integrada e o roteamento de eventos.
+ */
+
+#include <GL/freeglut.h>
+#include <cstdio>
+#include "Layout.h"
+#include "Objetos.h"
+#include "Transformacoes.h"
+#include "Projecao.h"
+#include "Iluminacao.h"
+#include "Texturas.h"
+#include "Codigo.h"
+
+// Dimensoes correntes do layout compartilhadas por todos os modulos.
+int Tela_Largura = Tela_Largura_Padrao;
+int Tela_Altura = Tela_Altura_Padrao;
+int Tela_Menu_Largura = Tela_Menu_Largura_Padrao;
+int Tela_Menu_Altura = Tela_Altura_Padrao;
+int Tela_3D_Largura = Tela_Largura_Padrao - Tela_Menu_Largura_Padrao;
+int Tela_3D_Altura = Tela_3D_Altura_Padrao;
+int Tela_View_Codigo = Tela_Altura_Padrao - Tela_3D_Altura_Padrao;
+
+// Estados de navegacao do menu lateral principal.
+enum MenuOpcao {
+    MENU_PRINCIPAL = 0,
+    MENU_OBJETOS,
+    MENU_TRANSFORMACOES,
+    MENU_PROJECAO,
+    MENU_ILUMINACAO,
+    MENU_TEXTURAS
+};
+
+// Rotulos dos botoes exibidos no menu principal.
+const char* menuLabels[5] = {
+    "Objetos",
+    "Transformacoes",
+    "Projecao",
+    "Iluminacao",
+    "Texturas"
+};
+
+// Retangulos clicaveis do menu principal.
+Botao mainMenuBotoes[5];
+
+// Estado visual de hover e pressionamento do menu principal.
+static int mainMenuHoverIndex = -1;
+static int mainMenuPressedIndex = -1;
+
+// Tela de menu atualmente ativa.
+MenuOpcao telaMenu = MENU_PRINCIPAL;
+
+/*
+ * Objetivo: Configurar o estado base de renderizacao OpenGL.
+ * O que faz: Define cor de limpeza, habilita teste de profundidade e coloracao por material.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+void Inicializa(void)
+{
+    // glClearColor define a cor usada por glClear para limpar o framebuffer.
+    glClearColor(0.12f, 0.12f, 0.12f, 1.0f);
+    // glEnable(GL_DEPTH_TEST) ativa comparacao de profundidade para ocultacao correta.
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    // GL_COLOR_MATERIAL sincroniza glColor com parametros de material no pipeline fixo.
+    glEnable(GL_COLOR_MATERIAL);
+    glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE);
+}
+
+/*
+ * Objetivo: Desenhar um painel 2D preenchido no viewport atual.
+ * O que faz: Ajusta projecao ortografica normalizada e desenha um quad com cor solida.
+ * Parametros: r, g e b definem a cor do painel.
+ * Retorno: nenhum.
+ */
+void DesenhaPainel2D(float r, float g, float b)
+{
+    // glMatrixMode seleciona qual matriz sera alterada pelas proximas chamadas.
+    glMatrixMode(GL_PROJECTION);
+    // glLoadIdentity reinicia a matriz para evitar acumulacao de transformacoes 2D.
+    glLoadIdentity();
+    gluOrtho2D(0.0, 1.0, 0.0, 1.0);
+
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+
+    // glDisable(GL_DEPTH_TEST) evita conflitos de profundidade durante a interface 2D.
+    glDisable(GL_DEPTH_TEST);
+    glBegin(GL_QUADS);
+        glColor3f(r, g, b);
+        glVertex2f(0.0f, 0.0f);
+        glVertex2f(1.0f, 0.0f);
+        glVertex2f(1.0f, 1.0f);
+        glVertex2f(0.0f, 1.0f);
+    glEnd();
+    glEnable(GL_DEPTH_TEST);
+}
+
+/*
+ * Objetivo: Renderizar texto bitmap na interface.
+ * O que faz: Posiciona o raster e desenha caractere por caractere com fonte GLUT.
+ * Parametros: texto a desenhar e coordenadas 2D x, y.
+ * Retorno: nenhum.
+ */
+void DesenhaTexto(const char* texto, int x, int y)
+{
+    glRasterPos2i(x, y);
+    for (const char* c = texto; *c != '\0'; ++c) {
+        glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, *c);
+    }
+}
+
+/*
+ * Objetivo: Desenhar fundo de botao com relevo 3D discreto.
+ * O que faz: Renderiza preenchimento e bisel claro/escuro, invertendo quando pressionado.
+ * Parametros: retangulo, cor de fundo e flag pressionado.
+ * Retorno: nenhum.
+ */
+static void DesenhaFundoBotao3D(const Botao& b, float r, float g, float bl, bool pressionado)
+{
+    glColor3f(r, g, bl);
+    glBegin(GL_QUADS);
+        glVertex2i(b.x1, b.y1);
+        glVertex2i(b.x1, b.y2);
+        glVertex2i(b.x2, b.y2);
+        glVertex2i(b.x2, b.y1);
+    glEnd();
+
+    float claro[3] = {r + 0.14f, g + 0.14f, bl + 0.14f};
+    float escuro[3] = {r - 0.16f, g - 0.16f, bl - 0.16f};
+    for (int i = 0; i < 3; ++i) {
+        if (claro[i] > 1.0f) claro[i] = 1.0f;
+        if (escuro[i] < 0.0f) escuro[i] = 0.0f;
+    }
+
+    const float* corSupEsq = pressionado ? escuro : claro;
+    const float* corInfDir = pressionado ? claro : escuro;
+
+    glColor3f(corSupEsq[0], corSupEsq[1], corSupEsq[2]);
+    glBegin(GL_LINES);
+        glVertex2i(b.x1, b.y1);
+        glVertex2i(b.x2, b.y1);
+        glVertex2i(b.x1, b.y1);
+        glVertex2i(b.x1, b.y2);
+    glEnd();
+
+    glColor3f(corInfDir[0], corInfDir[1], corInfDir[2]);
+    glBegin(GL_LINES);
+        glVertex2i(b.x1, b.y2);
+        glVertex2i(b.x2, b.y2);
+        glVertex2i(b.x2, b.y1);
+        glVertex2i(b.x2, b.y2);
+    glEnd();
+}
+
+/*
+ * Objetivo: Desenhar um botao retangular padrao da interface.
+ * O que faz: Renderiza fundo com estado ativo/inativo e escreve o rotulo centralizado.
+ * Parametros: area do botao, texto do rotulo e flag de destaque ativo.
+ * Retorno: nenhum.
+ */
+void DesenhaBotao(const Botao& b, const char* texto, bool ativo, bool hover, bool pressionado)
+{
+    float r = 0.12f;
+    float g = 0.28f;
+    float bl = 0.60f;
+
+    if (ativo) {
+        r = 0.24f;
+        g = 0.48f;
+        bl = 0.85f;
+    }
+    if (hover) {
+        r += 0.07f;
+        g += 0.07f;
+        bl += 0.07f;
+        if (r > 1.0f) r = 1.0f;
+        if (g > 1.0f) g = 1.0f;
+        if (bl > 1.0f) bl = 1.0f;
+    }
+
+    DesenhaFundoBotao3D(b, r, g, bl, pressionado);
+
+    glColor3f(1.0f, 1.0f, 1.0f);
+    int deslocamento = pressionado ? 1 : 0;
+    DesenhaTexto(texto, b.x1 + 15 + deslocamento, b.y2 + (b.y1 - b.y2) / 2 - 8 - deslocamento);
+}
+
+/*
+ * Objetivo: Desenhar os botoes do menu principal.
+ * O que faz: Posiciona botoes verticalmente e destaca o submenu atualmente selecionado.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+void DesenhaBotoesMenuPrincipal(void)
+{
+    const int margem = 20;
+    const int alturaBotao = 60;
+    const int espaco = 15;
+    const int larguraBotao = Tela_Menu_Largura - margem * 2;
+
+    // Menu lateral usa projecao ortografica em pixels para facilitar clique/posicionamento.
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluOrtho2D(0.0, Tela_Menu_Largura, 0.0, Tela_Menu_Altura);
+
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+
+    glDisable(GL_DEPTH_TEST);
+
+    for (int i = 0; i < 5; ++i) {
+        int y1 = Tela_Altura - margem - i * (alturaBotao + espaco);
+        int y2 = y1 - alturaBotao;
+        int x1 = margem;
+        int x2 = margem + larguraBotao;
+
+        mainMenuBotoes[i] = {x1, y1, x2, y2};
+        bool ativo = (telaMenu == i + 1);
+        bool hover = (mainMenuHoverIndex == i);
+        bool pressionado = (mainMenuPressedIndex == i);
+        DesenhaBotao(mainMenuBotoes[i], menuLabels[i], ativo, hover, pressionado);
+    }
+
+    glEnable(GL_DEPTH_TEST);
+}
+
+/*
+ * Objetivo: Atualizar submenu ativo a partir de clique no menu principal.
+ * O que faz: Converte coordenada y do mouse e identifica qual botao foi acionado.
+ * Parametros: x e y da posicao do clique reportada pelo GLUT.
+ * Retorno: nenhum.
+ */
+void AtualizaMenuPrincipal(int x, int y)
+{
+    int yInvertido = Tela_Altura - y;
+
+    for (int i = 0; i < 5; ++i) {
+        const Botao& b = mainMenuBotoes[i];
+        if (x >= b.x1 && x <= b.x2 && yInvertido >= b.y2 && yInvertido <= b.y1) {
+            mainMenuPressedIndex = i;
+            telaMenu = static_cast<MenuOpcao>(i + 1);
+            printf("Menu clicado: %s\n", menuLabels[i]);
+            mainMenuPressedIndex = -1;
+            glutPostRedisplay();
+            return;
+        }
+    }
+}
+
+/*
+ * Objetivo: Centralizar o roteamento de eventos de clique para cada modulo.
+ * O que faz: Direciona o evento de mouse para o submenu ativo e trata retorno ao menu principal.
+ * Parametros: botao, estado, x e y do evento de mouse.
+ * Retorno: nenhum.
+ */
+void OnMouse(int botao, int estado, int x, int y)
+{
+    if (botao != GLUT_LEFT_BUTTON || (estado != GLUT_DOWN && estado != GLUT_UP)) {
+        return;
+    }
+
+    if (x > Tela_Menu_Largura) {
+        mainMenuPressedIndex = -1;
+        if (telaMenu == MENU_TRANSFORMACOES && estado == GLUT_UP) {
+            TransformacoesMouseResult result = OnMouseTransformacoes(botao, estado, x, y);
+            if (result != TRANS_A_NONE) {
+                glutPostRedisplay();
+            }
+        }
+        return;
+    }
+
+    if (estado == GLUT_UP) {
+        mainMenuPressedIndex = -1;
+    }
+
+    if (telaMenu == MENU_OBJETOS) {
+        ObjetosMouseResult result = OnMouseObjetos(botao, estado, x, y);
+        if (result == OBJ_A_VOLTAR) {
+            telaMenu = MENU_PRINCIPAL;
+        }
+        if (result != OBJ_A_NONE) {
+            glutPostRedisplay();
+        }
+    } else if (telaMenu == MENU_PROJECAO) {
+        ProjecaoMouseResult result = OnMouseProjecao(botao, estado, x, y);
+        if (result == PROJ_A_VOLTAR) {
+            telaMenu = MENU_PRINCIPAL;
+        }
+        if (result != PROJ_A_NONE) {
+            glutPostRedisplay();
+        }
+    } else if (telaMenu == MENU_ILUMINACAO) {
+        IluminacaoMouseResult result = OnMouseIluminacao(botao, estado, x, y);
+        if (result == ILUM_A_VOLTAR) {
+            telaMenu = MENU_PRINCIPAL;
+        }
+        if (result != ILUM_A_NONE) {
+            glutPostRedisplay();
+        }
+    } else if (telaMenu == MENU_TEXTURAS) {
+        TexturasMouseResult result = OnMouseTexturas(botao, estado, x, y);
+        if (result == TEX_A_VOLTAR) {
+            telaMenu = MENU_PRINCIPAL;
+        }
+        if (result != TEX_A_NONE) {
+            glutPostRedisplay();
+        }
+    } else if (telaMenu == MENU_TRANSFORMACOES) {
+        TransformacoesMouseResult result = OnMouseTransformacoes(botao, estado, x, y);
+        if (result == TRANS_A_VOLTAR) {
+            telaMenu = MENU_PRINCIPAL;
+        }
+        if (result != TRANS_A_NONE) {
+            glutPostRedisplay();
+        }
+    } else if (estado == GLUT_DOWN) {
+        AtualizaMenuPrincipal(x, y);
+    }
+}
+
+/*
+ * Objetivo: Encaminhar arraste do mouse para menus com sliders.
+ * O que faz: Mantem atualizacao continua de transformacoes e iluminacao durante drag.
+ * Parametros: x e y atuais do cursor.
+ * Retorno: nenhum.
+ */
+void OnMouseMotion(int x, int y)
+{
+    if (x > Tela_Menu_Largura && !TemArrasteAtivoTransformacoes() && !TemArrasteAtivoIluminacao() && !TemArrasteAtivoProjecao()) {
+        return;
+    }
+
+    if (telaMenu == MENU_TRANSFORMACOES) {
+        OnMouseMotionTransformacoes(x, y);
+        return;
+    }
+    if (telaMenu == MENU_ILUMINACAO) {
+        OnMouseMotionIluminacao(x, y);
+        return;
+    }
+    if (telaMenu == MENU_PROJECAO) {
+        OnMouseMotionProjecao(x, y);
+        return;
+    }
+}
+
+/*
+ * Objetivo: Atualizar hover dos botoes conforme movimentacao passiva do cursor.
+ * O que faz: Roteia o cursor para o menu ativo sem alterar comportamento funcional de clique.
+ * Parametros: x e y atuais do cursor na janela GLUT.
+ * Retorno: nenhum.
+ */
+void OnMousePassiveMotion(int x, int y)
+{
+    if (telaMenu == MENU_PRINCIPAL) {
+        int novoHover = -1;
+        if (x <= Tela_Menu_Largura) {
+            int yInvertido = Tela_Altura - y;
+            for (int i = 0; i < 5; ++i) {
+                const Botao& b = mainMenuBotoes[i];
+                if (x >= b.x1 && x <= b.x2 && yInvertido >= b.y2 && yInvertido <= b.y1) {
+                    novoHover = i;
+                    break;
+                }
+            }
+        }
+
+        if (novoHover != mainMenuHoverIndex) {
+            mainMenuHoverIndex = novoHover;
+            glutPostRedisplay();
+        }
+        return;
+    }
+
+    mainMenuHoverIndex = -1;
+    if (telaMenu == MENU_OBJETOS) {
+        AtualizaHoverObjetos(x, y);
+    } else if (telaMenu == MENU_PROJECAO) {
+        AtualizaHoverProjecao(x, y);
+    } else if (telaMenu == MENU_ILUMINACAO) {
+        AtualizaHoverIluminacao(x, y);
+    } else if (telaMenu == MENU_TEXTURAS) {
+        AtualizaHoverTexturas(x, y);
+    } else if (telaMenu == MENU_TRANSFORMACOES) {
+        AtualizaHoverTransformacoes(x, y);
+    }
+}
+
+/*
+ * Objetivo: Desenhar um grid de referencia espacial no plano XZ.
+ * O que faz: Renderiza linhas em torno da origem para apoio visual de escala e orientacao,
+ *            destacando levemente os eixos X e Z.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+static void DesenhaGrid(void)
+{
+    const int halfSize = 10;     // Grid total de ~20x20 unidades.
+    const float step = 1.0f;     // Espacamento entre linhas.
+    const float y = -1.5f;       // Plano do "chao" abaixo do objeto, sem contato por padrao.
+
+    GLboolean lightingAtiva = glIsEnabled(GL_LIGHTING);
+    GLboolean textura2DAtiva = glIsEnabled(GL_TEXTURE_2D);
+    GLboolean texGenSAtivo = glIsEnabled(GL_TEXTURE_GEN_S);
+    GLboolean texGenTAtivo = glIsEnabled(GL_TEXTURE_GEN_T);
+    GLboolean fogAtivo = glIsEnabled(GL_FOG);
+
+    // Grid e referencia visual: sem iluminacao/textura/fog para manter leitura consistente.
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_TEXTURE_GEN_S);
+    glDisable(GL_TEXTURE_GEN_T);
+    glDisable(GL_FOG);
+
+    glLineWidth(1.0f);
+    glBegin(GL_LINES);
+    for (int i = -halfSize; i <= halfSize; ++i) {
+        const float p = i * step;
+
+        if (i == 0) {
+            // Eixo Z (linha sobre X=0): destaque discreto.
+            glColor3f(0.60f, 0.62f, 0.68f);
+        } else {
+            glColor3f(0.42f, 0.42f, 0.42f);
+        }
+        glVertex3f(p, y, -halfSize * step);
+        glVertex3f(p, y, halfSize * step);
+
+        if (i == 0) {
+            // Eixo X (linha sobre Z=0): destaque discreto.
+            glColor3f(0.60f, 0.62f, 0.68f);
+        } else {
+            glColor3f(0.42f, 0.42f, 0.42f);
+        }
+        glVertex3f(-halfSize * step, y, p);
+        glVertex3f(halfSize * step, y, p);
+    }
+    glEnd();
+
+    if (lightingAtiva) glEnable(GL_LIGHTING);
+    if (textura2DAtiva) glEnable(GL_TEXTURE_2D);
+    if (texGenSAtivo) glEnable(GL_TEXTURE_GEN_S);
+    if (texGenTAtivo) glEnable(GL_TEXTURE_GEN_T);
+    if (fogAtivo) glEnable(GL_FOG);
+}
+
+/*
+ * Objetivo: Desenhar um pequeno eixo cartesiano XYZ para referencia didatica.
+ * O que faz: Renderiza tres segmentos coloridos (X vermelho, Y verde, Z azul)
+ *            em um mini-viewport no canto e aplica as mesmas rotacoes do objeto.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+static void DesenhaEixoXYZ(void)
+{
+    const float comprimento = 0.8f;
+
+    GLboolean depthAtivo = glIsEnabled(GL_DEPTH_TEST);
+    GLboolean lightingAtiva = glIsEnabled(GL_LIGHTING);
+    GLboolean textura2DAtiva = glIsEnabled(GL_TEXTURE_2D);
+    GLboolean texGenSAtivo = glIsEnabled(GL_TEXTURE_GEN_S);
+    GLboolean texGenTAtivo = glIsEnabled(GL_TEXTURE_GEN_T);
+
+    // Mantem o eixo visivel e desacoplado de luz/textura para leitura didatica.
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_TEXTURE_GEN_S);
+    glDisable(GL_TEXTURE_GEN_T);
+
+    GLint viewportAtual[4];
+    glGetIntegerv(GL_VIEWPORT, viewportAtual);
+
+    const int miniSize = 110;
+    const int margem = 12;
+    glViewport(viewportAtual[0] + margem, viewportAtual[1] + margem, miniSize, miniSize);
+
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    gluPerspective(45.0, 1.0, 0.1, 20.0);
+
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    gluLookAt(0.0, 0.0, 3.0,
+              0.0, 0.0, 0.0,
+              0.0, 1.0, 0.0);
+
+    float rotX = 0.0f;
+    float rotY = 0.0f;
+    float rotZ = 0.0f;
+    ObtemRotacoesTransformacoes(rotX, rotY, rotZ);
+
+    // Aplica apenas as rotacoes escolhidas pelo usuario nos sliders.
+    glRotatef(rotX, 1.0f, 0.0f, 0.0f);
+    glRotatef(rotY, 0.0f, 1.0f, 0.0f);
+    glRotatef(rotZ, 0.0f, 0.0f, 1.0f);
+
+    glLineWidth(2.0f);
+    glBegin(GL_LINES);
+        glColor3f(1.0f, 0.0f, 0.0f);
+        glVertex3f(0.0f, 0.0f, 0.0f);
+        glVertex3f(comprimento, 0.0f, 0.0f);
+
+        glColor3f(0.0f, 1.0f, 0.0f);
+        glVertex3f(0.0f, 0.0f, 0.0f);
+        glVertex3f(0.0f, comprimento, 0.0f);
+
+        glColor3f(0.0f, 0.4f, 1.0f);
+        glVertex3f(0.0f, 0.0f, 0.0f);
+        glVertex3f(0.0f, 0.0f, comprimento);
+    glEnd();
+    glLineWidth(1.0f);
+
+    glColor3f(1.0f, 0.0f, 0.0f);
+    glRasterPos3f(comprimento + 0.1f, 0.0f, 0.0f);
+    glutBitmapCharacter(GLUT_BITMAP_HELVETICA_12, 'X');
+    glColor3f(0.0f, 1.0f, 0.0f);
+    glRasterPos3f(0.0f, comprimento + 0.1f, 0.0f);
+    glutBitmapCharacter(GLUT_BITMAP_HELVETICA_12, 'Y');
+    glColor3f(0.0f, 0.4f, 1.0f);
+    glRasterPos3f(0.0f, 0.0f, comprimento + 0.1f);
+    glutBitmapCharacter(GLUT_BITMAP_HELVETICA_12, 'Z');
+
+    glPopMatrix();
+
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+
+    glViewport(viewportAtual[0], viewportAtual[1], viewportAtual[2], viewportAtual[3]);
+
+    if (depthAtivo) glEnable(GL_DEPTH_TEST);
+    if (lightingAtiva) glEnable(GL_LIGHTING);
+    if (textura2DAtiva) glEnable(GL_TEXTURE_2D);
+    if (texGenSAtivo) glEnable(GL_TEXTURE_GEN_S);
+    if (texGenTAtivo) glEnable(GL_TEXTURE_GEN_T);
+}
+
+/*
+ * Objetivo: Renderizar toda a interface e a cena 3D da aplicacao.
+ * O que faz: Desenha paines 2D, configura viewport/projecao, camera, iluminacao, texturas e objeto.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+void Desenha(void)
+{
+    // Ajusta cor de limpeza para manter consistencia visual com o estado de fog.
+    AjustaClearColorFog();
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // UI 2D e desenhada sem iluminacao e sem fog para preservar legibilidade.
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+
+    // glViewport define a regiao da janela afetada pelos proximos desenhos.
+    // Painel lateral: ocupa toda a altura, com largura fixa de menu.
+    glViewport(0, 0, Tela_Menu_Largura, Tela_Menu_Altura);
+    DesenhaPainel2D(0.18f, 0.18f, 0.18f);
+    if (telaMenu == MENU_OBJETOS) {
+        DesenhaBotoesMenuObjetos();
+    } else if (telaMenu == MENU_PROJECAO) {
+        DesenhaBotoesMenuProjecao();
+    } else if (telaMenu == MENU_ILUMINACAO) {
+        DesenhaBotoesMenuIluminacao();
+    } else if (telaMenu == MENU_TEXTURAS) {
+        DesenhaBotoesMenuTexturas();
+    } else if (telaMenu == MENU_TRANSFORMACOES) {
+        DesenhaBotoesMenuTransformacoes();
+    } else {
+        DesenhaBotoesMenuPrincipal();
+    }
+
+    // Painel inferior auxiliar: area reservada para informacoes, abaixo da viewport 3D.
+    glViewport(Tela_Menu_Largura, 0, Tela_3D_Largura, Tela_View_Codigo);
+    DesenhaPainel2D(0.22f, 0.22f, 0.22f);
+    DesenhaAreaFeedbackCodigo((int)telaMenu);
+
+    // Painel principal 3D: regiao de visualizacao do objeto.
+    glViewport(Tela_Menu_Largura, Tela_View_Codigo, Tela_3D_Largura, Tela_3D_Altura);
+    // A projecao pode alternar entre gluPerspective e glOrtho.
+    AjustaProjecaoParaViewport(Tela_3D_Largura, Tela_3D_Altura);
+
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    // Posicao da camera controlada pelos sliders do menu de Projecao.
+    CameraEstado cam;
+    ObtemEstadoCamera(cam);
+    gluLookAt(cam.camX, cam.camY, cam.camZ,
+              0.0, 0.0, 0.0,
+              0.0, 1.0, 0.0);
+
+    AplicaIluminacao();
+
+    // Grid de referencia fixo no mundo para auxiliar leitura espacial da cena.
+    DesenhaGrid();
+
+    // glPushMatrix/glPopMatrix isolam transformacoes para nao contaminar o estado global.
+    glPushMatrix();
+    // Mantem orientacao inicial neutra (0,0,0), sem inclinacao base fixa.
+    AplicaTransformacoes();
+    AplicaTexturas();
+    DesenhaObjetoSelecionado();
+    DesativaTexturas();
+    glPopMatrix();
+
+    // Indicador visual da posicao da fonte de luz controlada pelos sliders.
+    DesenhaIndicadorLuz();
+
+    // Eixo cartesiano de apoio didatico para leitura de orientacao espacial.
+    DesenhaEixoXYZ();
+
+    glutSwapBuffers();
+}
+
+/*
+ * Objetivo: Tratar atalhos de teclado globais.
+ * O que faz: Encerra a aplicacao quando ESC e pressionado.
+ * Parametros: key (tecla), x e y do cursor no momento do evento.
+ * Retorno: nenhum.
+ */
+void Teclado(unsigned char key, int x, int y)
+{
+    if (key == 27)
+        exit(0);
+}
+
+/*
+ * Objetivo: Recalcular layout da interface ao redimensionar a janela.
+ * O que faz: Atualiza dimensoes globais usadas por desenho e hit-test e ajusta viewport base.
+ * Parametros: largura e altura atuais informadas pelo GLUT.
+ * Retorno: nenhum.
+ */
+void OnReshape(int largura, int altura)
+{
+    if (largura < 2) largura = 2;
+    if (altura < 2) altura = 2;
+
+    Tela_Largura = largura;
+    Tela_Altura = altura;
+
+    Tela_Menu_Largura = Tela_Menu_Largura_Padrao;
+    if (Tela_Menu_Largura > Tela_Largura - 1) {
+        Tela_Menu_Largura = Tela_Largura - 1;
+    }
+    if (Tela_Menu_Largura < 1) {
+        Tela_Menu_Largura = 1;
+    }
+
+    Tela_Menu_Altura = Tela_Altura;
+    Tela_3D_Largura = Tela_Largura - Tela_Menu_Largura;
+    if (Tela_3D_Largura < 1) {
+        Tela_3D_Largura = 1;
+    }
+
+    Tela_3D_Altura = Tela_3D_Altura_Padrao;
+    if (Tela_3D_Altura > Tela_Altura - 1) {
+        Tela_3D_Altura = Tela_Altura - 1;
+    }
+    if (Tela_3D_Altura < 1) {
+        Tela_3D_Altura = 1;
+    }
+
+    Tela_View_Codigo = Tela_Altura - Tela_3D_Altura;
+    if (Tela_View_Codigo < 1) {
+        Tela_View_Codigo = 1;
+        Tela_3D_Altura = Tela_Altura - Tela_View_Codigo;
+        if (Tela_3D_Altura < 1) {
+            Tela_3D_Altura = 1;
+        }
+    }
+
+    glViewport(0, 0, Tela_Largura, Tela_Altura);
+    glutPostRedisplay();
+}
+
+/*
+ * Objetivo: Ponto de entrada da aplicacao.
+ * O que faz: Inicializa GLUT, cria janela, inicializa modulos e registra callbacks.
+ * Parametros: argc e argv recebidos da linha de comando.
+ * Retorno: codigo de encerramento do processo.
+ */
+int main(int argc, char** argv)
+{
+    // Inicializacao basica do GLUT e configuracao de buffers.
+    glutInit(&argc, argv);
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH);
+    glutInitWindowSize(Tela_Largura_Padrao, Tela_Altura_Padrao);
+
+    // Posiciona a janela proxima ao centro da tela com margem minima.
+    int screenW = glutGet(GLUT_SCREEN_WIDTH);
+    int screenH = glutGet(GLUT_SCREEN_HEIGHT);
+    int posX = (screenW - Tela_Largura_Padrao) / 2;
+    int posY = (screenH - Tela_Altura_Padrao) / 2;
+    const int margin = 50;
+    if (posX < margin) posX = margin;
+    if (posY < margin) posY = margin;
+
+    glutInitWindowPosition(posX, posY);
+    glutCreateWindow("Projeto Final - Visao 3D");
+
+    // Inicializa estado global dos modulos antes de iniciar o loop de eventos.
+    Inicializa();
+    InicializaObjetos();
+    InicializaTransformacoes();
+    InicializaProjecao();
+    InicializaIluminacao();
+    InicializaTexturas();
+    // Registro de callbacks do GLUT para render, mouse, movimento e teclado.
+    glutDisplayFunc(Desenha);
+    glutMouseFunc(OnMouse);
+    glutMotionFunc(OnMouseMotion);
+    glutPassiveMotionFunc(OnMousePassiveMotion);
+    glutReshapeFunc(OnReshape);
+    glutKeyboardFunc(Teclado);
+
+    // Sincroniza dimensoes globais antes do primeiro frame.
+    OnReshape(Tela_Largura_Padrao, Tela_Altura_Padrao);
+    glutMainLoop();
+    return 0;
+}

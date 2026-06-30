@@ -1,0 +1,102 @@
+/*
+ * Modulo: Projecao
+ * Projeto: Simulador Interativo de Comandos OpenGL
+ * Disciplina: Computacao Grafica
+ * Descricao: Define tipos e funcoes para selecao/aplicacao de projecao da cena 3D.
+ */
+
+#ifndef PROJECAO_H
+#define PROJECAO_H
+
+#include <GL/freeglut.h>
+#include "Layout.h"
+#include "Objetos.h"
+
+// Tipo de projecao usado pela viewport 3D.
+enum ProjecaoTipo {
+    PROJ_PERSPECTIVA = 0,
+    PROJ_ORTOGRAFICA
+};
+
+// Resultado do processamento de clique no menu de projecao.
+enum ProjecaoMouseResult {
+    PROJ_A_NONE = 0,
+    PROJ_A_TROCADO,
+    PROJ_A_VOLTAR
+};
+
+/*
+ * Objetivo: Inicializar o estado da projecao.
+ * O que faz: Define a projecao padrao usada no inicio da aplicacao.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+void InicializaProjecao(void);
+
+/*
+ * Objetivo: Desenhar os botoes de selecao de projecao.
+ * O que faz: Exibe opcoes de perspectiva, ortografica e retorno ao menu principal.
+ * Parametros: nenhum.
+ * Retorno: nenhum.
+ */
+void DesenhaBotoesMenuProjecao(void);
+
+/*
+ * Objetivo: Tratar eventos de clique do menu de projecao.
+ * O que faz: Troca o tipo de projecao ou sinaliza retorno ao menu principal.
+ * Parametros: botao, estado, x e y do evento de mouse do GLUT.
+ * Retorno: Codigo ProjecaoMouseResult com a acao selecionada.
+ */
+ProjecaoMouseResult OnMouseProjecao(int botao, int estado, int x, int y);
+
+/*
+ * Objetivo: Atualizar destaque visual de hover no menu de projecao.
+ * O que faz: Identifica o botao sob o cursor para renderizacao com realce.
+ * Parametros: x e y atuais do cursor na janela GLUT.
+ * Retorno: nenhum.
+ */
+void AtualizaHoverProjecao(int x, int y);
+
+/*
+ * Objetivo: Configurar a matriz de projecao da viewport 3D.
+ * O que faz: Aplica gluPerspective ou glOrtho de acordo com o modo selecionado.
+ * Parametros: largura e altura atuais da viewport 3D.
+ * Retorno: nenhum.
+ */
+void AjustaProjecaoParaViewport(int largura, int altura);
+
+// Variavel global contendo o tipo de projecao atual.
+extern ProjecaoTipo projecaoAtual;
+
+// Estado da posicao da camera controlada pelos sliders.
+struct CameraEstado {
+    float camX;
+    float camY;
+    float camZ;
+};
+
+/*
+ * Objetivo: Retornar a posicao atual da camera.
+ * O que faz: Expoe os valores dos sliders de camera para outros modulos.
+ * Parametros: estado (saida por referencia).
+ * Retorno: nenhum.
+ */
+void ObtemEstadoCamera(CameraEstado& estado);
+
+/*
+ * Objetivo: Verificar se existe arraste de slider de camera ativo.
+ * O que faz: Retorna true enquanto o usuario arrasta um dos tres sliders.
+ * Parametros: nenhum.
+ * Retorno: true em arraste ativo; false caso contrario.
+ */
+bool TemArrasteAtivoProjecao(void);
+
+/*
+ * Objetivo: Atualizar slider de camera durante arraste do mouse.
+ * O que faz: Recalcula o valor do slider ativo e solicita redesenho.
+ * Parametros: x e y atuais do cursor.
+ * Retorno: nenhum.
+ */
+void OnMouseMotionProjecao(int x, int y);
+
+#endif // PROJECAO_H
